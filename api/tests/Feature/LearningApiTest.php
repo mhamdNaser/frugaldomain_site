@@ -376,4 +376,99 @@ class LearningApiTest extends TestCase
 
         $this->assertNotFalse(simplexml_load_string($xml));
     }
+
+    /** A course whose two published lessons each have an exam. */
+    private function examCourse(): void
+    {
+        $quiz = fn (array $questions) => [['type' => 'text', 'markdown' => 'Read me'], ['type' => 'quiz', 'questions' => $questions]];
+        $doc = $this->document(['blocks' => $quiz([
+            ['question' => 'Pick B', 'options' => ['A', 'B'], 'answer' => 1, 'explanation' => 'B is right'],
+            ['question' => 'Pick A and C', 'options' => ['A', 'B', 'C'], 'answer' => [0, 2]],
+        ])]);
+        $doc['stages'][0]['units'][0]['lessons'][2]['blocks'] = $quiz([
+            ['question' => 'Pick A', 'options' => ['A', 'B'], 'answer' => 0],
+        ]);
+        app(CourseTransfer::class)->import($doc);
+    }
+
+    public function test_the_exam_is_separate_from_the_lesson_and_its_answers_are_hidden_until_submitted(): void
+    {
+        $this->examCourse();
+        $this->signIn();
+
+        $this->getJson('/api/learn/courses/demo/lessons/first')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.blocks')
+            ->assertJsonCount(2, 'data.exam.questions')
+            ->assertJsonPath('data.exam.attempt', null)
+            ->assertJsonPath('data.exam.questions.1.multiple', true)
+            ->assertJsonMissingPath('data.exam.questions.0.answer')
+            ->assertJsonMissingPath('data.exam.questions.0.explanation');
+    }
+
+    public function test_an_exam_answer_is_locked_after_the_first_submission(): void
+    {
+        $this->examCourse();
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1, [0, 2]]])->assertUnauthorized();
+        $this->signIn();
+
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1]])->assertStatus(422);
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1, [2, 0]]])
+            ->assertCreated()
+            ->assertJsonPath('data.attempt.score', 2)
+            ->assertJsonPath('data.attempt.total', 2)
+            ->assertJsonPath('data.questions.0.explanation', 'B is right');
+
+        // A second attempt, even a different one, is refused and the first stands.
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [0, [1]]])->assertStatus(409);
+        $this->assertSame(1, \DB::table('learning_exam_attempts')->count());
+        $this->getJson('/api/learn/courses/demo/lessons/first')
+            ->assertJsonPath('data.exam.attempt.score', 2)
+            ->assertJsonPath('data.exam.attempt.answers', [1, [0, 2]])
+            ->assertJsonPath('data.exam.questions.0.answer', 1);
+    }
+
+    public function test_the_course_is_complete_only_after_every_lesson_exam(): void
+    {
+        $this->examCourse();
+        $this->signIn();
+
+        // Reading every lesson is not enough.
+        $this->postJson('/api/learn/courses/demo/progress', ['lessons' => ['first', 'third'], 'done' => true])
+            ->assertOk()
+            ->assertJsonPath('data.course_completed', false)
+            ->assertJsonPath('data.exams_required', 2);
+        $this->getJson('/api/learn/courses/demo/certificate')->assertForbidden();
+
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1, [0]]])->assertCreated();
+        $this->getJson('/api/learn/courses/demo/progress')
+            ->assertJsonPath('data.course_completed', false)
+            ->assertJsonPath('data.exams.first.score', 1);
+        $this->getJson('/api/learn/courses/demo/certificate')->assertForbidden();
+
+        $this->postJson('/api/learn/courses/demo/lessons/third/exam', ['answers' => [0]])->assertCreated();
+        $this->getJson('/api/learn/courses/demo/progress')
+            ->assertJsonPath('data.course_completed', true)
+            ->assertJsonPath('data.score', 67);
+        $this->getJson('/api/learn/courses/demo/certificate')
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Member')
+            ->assertJsonPath('data.course', 'Demo course')
+            ->assertJsonPath('data.score', 67);
+    }
+
+    public function test_a_submitted_exam_comes_back_in_the_language_it_was_taken_in(): void
+    {
+        app(CourseTransfer::class)->import($this->document([
+            'blocks' => [['type' => 'quiz', 'questions' => [['question' => 'Pick B', 'options' => ['A', 'B'], 'answer' => 1]]]],
+            'title_ar' => 'الدرس الأول',
+            'blocks_ar' => [['type' => 'quiz', 'questions' => [['question' => 'اختر ب', 'options' => ['أ', 'ب'], 'answer' => 1]]]],
+        ]));
+        $this->signIn();
+
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1]], ['X-Language' => 'ar'])
+            ->assertCreated()
+            ->assertJsonPath('data.questions.0.question', 'اختر ب')
+            ->assertJsonPath('data.attempt.score', 1);
+    }
 }

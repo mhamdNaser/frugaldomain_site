@@ -88,6 +88,18 @@ class LearnController extends Controller
         $data['locked'] = $data['lock_reason'] !== null;
         $data['completed'] = $user && DB::table('learning_lesson_progress')
             ->where('user_id', $user->id)->where('lesson_id', $lesson->id)->exists();
+        // The quiz blocks become the lesson's exam, shown in its own tab. The
+        // answers stay on the server until the member has submitted.
+        $questions = self::examQuestions($data['blocks']);
+        $data['blocks'] = array_values(array_filter($data['blocks'], fn ($b) => ($b['type'] ?? null) !== 'quiz'));
+        $attempt = $user ? $this->attemptOf($user->id, $lesson->id) : null;
+        $data['exam'] = $data['locked'] ? null : [
+            'questions' => $attempt ? $questions : array_map(
+                fn ($q) => ['question' => $q['question'], 'options' => $q['options'], 'multiple' => is_array($q['answer'])],
+                $questions,
+            ),
+            'attempt' => $attempt,
+        ];
         if ($data['locked']) {
             $data['blocks'] = [];
         }
@@ -95,12 +107,140 @@ class LearnController extends Controller
         return response()->json(['data' => $data]);
     }
 
+    /**
+     * Grades and stores a member's only attempt at a lesson's exam. Graded
+     * against the English lesson: translations keep the questions and options in its order.
+     */
+    public function submitExam(Request $request, string $slug, string $lessonSlug)
+    {
+        $course = $this->publishedCourses()->where('slug', $slug)->firstOrFail();
+        $lesson = LearningLesson::query()
+            ->where('course_id', $course->id)->where('slug', $lessonSlug)->where('status', 'published')
+            ->firstOrFail();
+        $user = $request->user();
+        abort_unless($user->email_verified_at, 403, 'Confirm your email first.');
+
+        $questions = self::examQuestions($lesson->blocks ?? []);
+        abort_if(! $questions, 404, 'This lesson has no exam.');
+        if ($this->attemptOf($user->id, $lesson->id)) {
+            return response()->json(['message' => 'This exam has already been submitted.'], 409);
+        }
+
+        $input = $request->validate([
+            'answers' => ['required', 'array', 'size:'.count($questions)],
+            'answers.*' => ['present'],
+        ]);
+        $answers = [];
+        $score = 0;
+        foreach ($questions as $i => $question) {
+            $picked = self::answerSet($input['answers'][$i] ?? []);
+            $answers[] = is_array($question['answer']) ? $picked : ($picked[0] ?? null);
+            $score += $picked === self::answerSet($question['answer']) ? 1 : 0;
+        }
+
+        try {
+            DB::table('learning_exam_attempts')->insert([
+                'user_id' => $user->id, 'lesson_id' => $lesson->id, 'answers' => json_encode($answers),
+                'score' => $score, 'total' => count($questions), 'submitted_at' => now(),
+            ]);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Two submissions raced: the first one stands.
+            return response()->json(['message' => 'This exam has already been submitted.'], 409);
+        }
+
+        // The graded questions in the language the lesson is read in.
+        $localized = self::examQuestions($this->presenter->lesson($lesson, $course)['blocks']);
+
+        return response()->json(['data' => [
+            'questions' => count($localized) === count($questions) ? $localized : $questions,
+            'attempt' => $this->attemptOf($user->id, $lesson->id),
+        ]], 201);
+    }
+
+    /** The data for the completion certificate; refused until every exam is taken. */
+    public function certificate(Request $request, string $slug)
+    {
+        $course = $this->publishedCourses()->where('slug', $slug)->firstOrFail();
+        $user = $request->user();
+        $progress = $this->progressData($user->id, $course->id);
+        abort_unless($progress['course_completed'], 403, 'Take every lesson\'s exam to complete the course.');
+
+        $rows = collect($progress['exams']);
+
+        return response()->json(['data' => [
+            'name' => trim(($user->first_name ?? '').' '.($user->last_name ?? '')) ?: $user->name,
+            'course' => $course->title,
+            'course_ar' => $course->title_ar,
+            'score' => $progress['score'],
+            'exams' => $rows->count(),
+            'completed_at' => $rows->max('submitted_at'),
+        ]]);
+    }
+
+    /** The questions of a lesson's quiz blocks, in order. */
+    public static function examQuestions(array $blocks): array
+    {
+        return collect($blocks)->where('type', 'quiz')->flatMap(fn ($b) => $b['questions'] ?? [])->values()->all();
+    }
+
+    /** An answer (one index or several) as a sorted list of distinct ints. */
+    private static function answerSet($answer): array
+    {
+        $set = array_values(array_unique(array_map('intval', array_filter((array) $answer, 'is_numeric'))));
+        sort($set);
+
+        return $set;
+    }
+
+    private function attemptOf(int $userId, int $lessonId): ?array
+    {
+        $row = DB::table('learning_exam_attempts')->where('user_id', $userId)->where('lesson_id', $lessonId)->first();
+
+        return $row ? [
+            'answers' => json_decode($row->answers, true),
+            'score' => (int) $row->score,
+            'total' => (int) $row->total,
+            'submitted_at' => $row->submitted_at,
+        ] : null;
+    }
+
+    /**
+     * A member's progress through a course. The course is complete only when
+     * every published lesson that has an exam has been examined; reading alone
+     * does not count.
+     */
+    private function progressData(int $userId, int $courseId): array
+    {
+        $withExam = LearningLesson::query()
+            ->where('course_id', $courseId)->where('status', 'published')
+            ->get(['id', 'slug', 'blocks'])
+            ->filter(fn ($l) => self::examQuestions($l->blocks ?? []))
+            ->pluck('slug', 'id');
+
+        $exams = DB::table('learning_exam_attempts')
+            ->where('user_id', $userId)->whereIn('lesson_id', $withExam->keys())
+            ->get(['lesson_id', 'score', 'total', 'submitted_at'])
+            ->mapWithKeys(fn ($r) => [$withExam[$r->lesson_id] => [
+                'score' => (int) $r->score, 'total' => (int) $r->total, 'submitted_at' => $r->submitted_at,
+            ]]);
+
+        $total = $exams->sum('total');
+
+        return [
+            'completed' => $this->completedSlugs($userId, $courseId),
+            'exams' => (object) $exams->all(),
+            'exams_required' => $withExam->count(),
+            'course_completed' => $withExam->isNotEmpty() && $exams->count() === $withExam->count(),
+            'score' => $total ? (int) round($exams->sum('score') * 100 / $total) : null,
+        ];
+    }
+
     /** The slugs of the lessons the member has completed in a course. */
     public function progress(Request $request, string $slug)
     {
         $course = $this->publishedCourses()->where('slug', $slug)->firstOrFail();
 
-        return response()->json(['data' => ['completed' => $this->completedSlugs($request->user()->id, $course->id)]]);
+        return response()->json(['data' => $this->progressData($request->user()->id, $course->id)]);
     }
 
     /**
@@ -131,7 +271,7 @@ class LearnController extends Controller
             DB::table('learning_lesson_progress')->where('user_id', $userId)->whereIn('lesson_id', $ids)->delete();
         }
 
-        return response()->json(['data' => ['completed' => $this->completedSlugs($userId, $course->id)]]);
+        return response()->json(['data' => $this->progressData($userId, $course->id)]);
     }
 
     private function completedSlugs(int $userId, int $courseId): array

@@ -61,5 +61,7 @@ Route::prefix('learn')->controller(LearnController::class)->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('courses/{slug}/progress', 'progress');
         Route::post('courses/{slug}/progress', 'updateProgress')->middleware('throttle:60,1');
+        Route::post('courses/{slug}/lessons/{lesson}/exam', 'submitExam')->middleware('throttle:30,1');
+        Route::get('courses/{slug}/certificate', 'certificate');
     });
 });
