@@ -5,6 +5,8 @@ use App\Modules\Account\Controllers\AccountLibraryController;
 use App\Modules\Account\Controllers\AccountProfileController;
 use App\Modules\Account\Controllers\EmailVerificationController;
 use App\Modules\Account\Controllers\PasswordResetController;
+use App\Modules\Account\Controllers\ToolFavoriteController;
+use App\Modules\Account\Models\ToolFavorite;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -53,4 +55,11 @@ Route::middleware('auth:sanctum')->prefix('account')->group(function () {
     Route::get('components/ids', [AccountLibraryController::class, 'savedComponentIds']);
     Route::post('components/{componentId}', [AccountLibraryController::class, 'toggleSavedComponent'])
         ->whereNumber('componentId');
+
+    // Starred tools. Only known slugs match the route; anything else is a 404.
+    Route::get('favorites', [ToolFavoriteController::class, 'index']);
+    Route::put('favorites/{slug}', [ToolFavoriteController::class, 'store'])
+        ->whereIn('slug', ToolFavorite::SLUGS)->middleware('throttle:60,1');
+    Route::delete('favorites/{slug}', [ToolFavoriteController::class, 'destroy'])
+        ->whereIn('slug', ToolFavorite::SLUGS)->middleware('throttle:60,1');
 });
