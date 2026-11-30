@@ -471,4 +471,48 @@ class LearningApiTest extends TestCase
             ->assertJsonPath('data.questions.0.question', 'اختر ب')
             ->assertJsonPath('data.attempt.score', 1);
     }
+
+    public function test_admins_see_learners_progress_and_can_reset_it(): void
+    {
+        $this->examCourse();
+        $learner = $this->signIn();
+        $this->postJson('/api/learn/courses/demo/progress', ['lessons' => ['first'], 'done' => true])->assertOk();
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [1, [0, 2]]])->assertCreated();
+        $this->postJson('/api/learn/courses/demo/lessons/third/exam', ['answers' => [1]])->assertCreated();
+
+        // Members cannot see or reset anyone's progress.
+        $this->getJson('/api/admin/learn/learners')->assertForbidden();
+        $this->deleteJson("/api/admin/learn/learners/{$learner->id}/courses/1")->assertForbidden();
+
+        \Spatie\Permission\Models\Role::findOrCreate('admin', 'web');
+        $admin = User::unguarded(fn () => User::create([
+            'name' => 'Admin', 'first_name' => 'Admin', 'email' => 'admin@example.com', 'password' => bcrypt('secret-password'), 'email_verified_at' => now(),
+        ]));
+        $admin->assignRole('admin');
+        Sanctum::actingAs($admin);
+
+        $courseId = LearningCourse::where('slug', 'demo')->value('id');
+        $this->getJson('/api/admin/learn/learners')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.user.id', $learner->id)
+            ->assertJsonPath('data.0.lessons_done', 2)
+            ->assertJsonPath('data.0.lessons_total', 2)
+            ->assertJsonPath('data.0.exams_taken', 2)
+            ->assertJsonPath('data.0.exams_required', 2)
+            ->assertJsonPath('data.0.score', 67)
+            ->assertJsonPath('data.0.completed', true);
+        $this->getJson('/api/admin/learn/learners?search=nobody')->assertJsonCount(0, 'data');
+
+        $this->deleteJson("/api/admin/learn/learners/{$learner->id}/courses/{$courseId}")
+            ->assertOk()
+            ->assertJsonPath('data.lessons', 1)
+            ->assertJsonPath('data.exams', 2);
+        $this->getJson('/api/admin/learn/learners')->assertJsonCount(0, 'data');
+
+        // The learner starts over: the exam can be taken again.
+        Sanctum::actingAs($learner);
+        $this->getJson('/api/learn/courses/demo/progress')->assertJsonPath('data.course_completed', false)->assertJsonPath('data.completed', []);
+        $this->postJson('/api/learn/courses/demo/lessons/first/exam', ['answers' => [0, [1]]])->assertCreated();
+    }
 }

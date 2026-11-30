@@ -43,6 +43,9 @@ Route::prefix('admin/learn')
 
         Route::post('reorder', 'reorder');
 
+        Route::get('learners', 'learners');
+        Route::delete('learners/{user}/courses/{course}', 'resetLearner')->whereNumber(['user', 'course']);
+
         Route::get('media', 'media');
         Route::post('media', 'uploadMedia');
         Route::delete('media/{id}', 'destroyMedia')->whereNumber('id');

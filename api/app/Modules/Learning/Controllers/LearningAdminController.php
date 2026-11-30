@@ -531,6 +531,98 @@ class LearningAdminController extends Controller
         return $this->courseResponse($courseId);
     }
 
+    /* -------------------------------------------------------------- learners */
+
+    /**
+     * One row per learner and course they have started: lessons done (read or
+     * examined), exams taken, overall score and whether the course is complete
+     * (which is also when the certificate becomes available).
+     */
+    public function learners(Request $request)
+    {
+        $input = $request->validate([
+            'course_id' => 'nullable|integer',
+            'search' => 'nullable|string|max:190',
+        ]);
+
+        $lessons = LearningLesson::query()
+            ->where('status', 'published')
+            ->when($input['course_id'] ?? null, fn ($q, $id) => $q->where('course_id', $id))
+            ->get(['id', 'course_id', 'blocks']);
+        $courseOf = $lessons->pluck('course_id', 'id');
+        $published = $lessons->countBy('course_id');
+        $withExam = $lessons->filter(fn ($l) => LearnController::examQuestions($l->blocks ?? []))->countBy('course_id');
+
+        $rows = [];
+        $touch = function ($userId, $lessonId, $at) use (&$rows, $courseOf) {
+            $key = $userId.':'.$courseOf[$lessonId];
+            $rows[$key] ??= ['user_id' => $userId, 'course_id' => $courseOf[$lessonId], 'done' => [], 'exams' => 0, 'score' => 0, 'total' => 0, 'last' => null];
+            $rows[$key]['done'][$lessonId] = true;
+            $rows[$key]['last'] = max($rows[$key]['last'], $at);
+
+            return $key;
+        };
+        foreach (DB::table('learning_lesson_progress')->whereIn('lesson_id', $courseOf->keys())->get() as $r) {
+            $touch($r->user_id, $r->lesson_id, $r->completed_at);
+        }
+        foreach (DB::table('learning_exam_attempts')->whereIn('lesson_id', $courseOf->keys())->get() as $a) {
+            $key = $touch($a->user_id, $a->lesson_id, $a->submitted_at);
+            $rows[$key]['exams']++;
+            $rows[$key]['score'] += $a->score;
+            $rows[$key]['total'] += $a->total;
+        }
+
+        $search = trim($input['search'] ?? '');
+        $users = DB::table('users')
+            ->whereIn('id', array_unique(array_column($rows, 'user_id')))
+            ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
+            ->get(['id', 'name', 'first_name', 'last_name', 'email'])
+            ->keyBy('id');
+        $courses = LearningCourse::query()->whereIn('id', array_unique(array_column($rows, 'course_id')))->get(['id', 'title', 'slug'])->keyBy('id');
+
+        $data = collect($rows)
+            ->filter(fn ($r) => isset($users[$r['user_id']]))
+            ->map(function ($r) use ($users, $courses, $published, $withExam) {
+                $user = $users[$r['user_id']];
+                $required = $withExam[$r['course_id']] ?? 0;
+
+                return [
+                    'user' => ['id' => $user->id, 'name' => trim("{$user->first_name} {$user->last_name}") ?: $user->name, 'email' => $user->email],
+                    'course' => ['id' => $r['course_id'], 'title' => $courses[$r['course_id']]->title, 'slug' => $courses[$r['course_id']]->slug],
+                    'lessons_done' => count($r['done']),
+                    'lessons_total' => $published[$r['course_id']] ?? 0,
+                    'exams_taken' => $r['exams'],
+                    'exams_required' => $required,
+                    'score' => $r['total'] ? (int) round($r['score'] * 100 / $r['total']) : null,
+                    'completed' => $required > 0 && $r['exams'] >= $required,
+                    'last_activity' => $r['last'],
+                ];
+            })
+            ->sortByDesc('last_activity')
+            // shortcut: no pagination, capped at 1000 rows; paginate once learners outgrow it.
+            ->take(1000)
+            ->values();
+
+        return response()->json(['data' => $data]);
+    }
+
+    /**
+     * Clears a learner's progress in a course (lessons marked read and their
+     * locked exam attempts), so they start the course from the beginning.
+     */
+    public function resetLearner(int $userId, int $courseId)
+    {
+        abort_unless(DB::table('users')->where('id', $userId)->exists(), 404);
+        $lessonIds = LearningLesson::query()->where('course_id', LearningCourse::findOrFail($courseId)->id)->pluck('id');
+
+        $deleted = DB::transaction(fn () => [
+            'lessons' => DB::table('learning_lesson_progress')->where('user_id', $userId)->whereIn('lesson_id', $lessonIds)->delete(),
+            'exams' => DB::table('learning_exam_attempts')->where('user_id', $userId)->whereIn('lesson_id', $lessonIds)->delete(),
+        ]);
+
+        return response()->json(['data' => $deleted]);
+    }
+
     /* ----------------------------------------------------------------- media */
 
     public function media(Request $request)
