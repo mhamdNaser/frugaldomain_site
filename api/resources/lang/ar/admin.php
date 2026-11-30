@@ -2070,5 +2070,7 @@ return array (
   'Could not reset the progress.' => 'تعذّر تصفير التقدّم.',
   'Could not load the learners.' => 'تعذّر تحميل المتعلّمين.',
   'No learner has started a course yet.' => 'لم يبدأ أي متعلّم دورة بعد.',
-  'Reset {name}\'s progress in "{course}"? Their completed lessons and locked exam answers are deleted and they start the course from the beginning. This cannot be undone.' => 'تصفير تقدّم {name} في «{course}»؟ ستُحذف دروسه المكتملة وإجابات امتحاناته المقفلة ويبدأ الدورة من البداية. لا يمكن التراجع عن ذلك.',
+  'Reset the progress of {name} in this course?' => 'هل تريد تصفير تقدّم {name} في هذه الدورة؟',
+  'Their completed lessons and locked exam answers are deleted and they start the course from the beginning. This cannot be undone.' => 'ستُحذف دروسه المكتملة وإجابات امتحاناته المقفلة، ويبدأ الدورة من البداية. لا يمكن التراجع عن ذلك.',
+  'Resetting…' => 'جارٍ التصفير…',
 );
