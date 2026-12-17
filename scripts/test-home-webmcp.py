@@ -1,8 +1,17 @@
 """Run with a local PHP server on port 8872."""
+import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
+
+def check_organization(html):
+    nodes = [json.loads(raw) for raw in re.findall(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S)]
+    org, = [node for node in nodes if node.get("@type") == "Organization"]
+    assert org["telephone"] == "+963954522678"
+    assert org["address"] == {"@type": "PostalAddress", "addressLocality": "Damascus", "addressCountry": "SY"}
+
 
 origin = "http://127.0.0.1:8872"
 with sync_playwright() as p:
@@ -23,11 +32,18 @@ with sync_playwright() as p:
             if route.request.url == url:
                 route.fulfill(response=page.request.get(origin + "/home-preview.php?lang=" + lang))
             elif route.request.url.startswith(origin + "/"):
-                route.continue_()
+                asset = Path(urlparse(route.request.url).path.lstrip("/")).resolve()
+                if asset.is_relative_to(Path("assets").resolve()) and asset.is_file():
+                    route.fulfill(path=asset)
+                else:
+                    route.abort()
             else:
                 route.abort()
         page.route("**/*", serve)
-        assert page.goto(url, wait_until="networkidle").status == 200
+        response = page.goto(url, wait_until="networkidle")
+        assert response.status == 200
+        check_organization(response.text())
+        check_organization(page.content())
         print(mode, lang, page.evaluate("typeof (document.modelContext ?? navigator.modelContext)?.registerTool"), errors, flush=True)
         assert not errors and page.locator("main").count()
         assert page.locator("form[toolname=search_frugal_catalog][tooldescription]").count() == 1

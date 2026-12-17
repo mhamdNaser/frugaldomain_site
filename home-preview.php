@@ -38,8 +38,38 @@ foreach (explode(',', $_SERVER['HTTP_ACCEPT'] ?? '') as $range) {
 
 $html = file_get_contents($path);
 header('Content-Type: text/html; charset=UTF-8');
-// Keep the existing Organization identity. The public support number is on /Contact-Us.
-$html = str_replace('"@type":"Organization","@id":', '"@type":"Organization","telephone":"+963954522678","@id":', $html);
+// Apply the public contact details to the existing entity in older snapshots.
+$contact = [
+    'telephone' => '+963954522678',
+    'address' => ['@type' => 'PostalAddress', 'addressLocality' => 'Damascus', 'addressCountry' => 'SY'],
+];
+$html = preg_replace_callback('~(<script\b[^>]*type="application/ld\+json"[^>]*>)(.*?)</script>~is',
+    static function (array $match) use ($contact): string {
+        $node = json_decode($match[2], true);
+        if (($node['@type'] ?? '') !== 'Organization' || ($node['@id'] ?? '') !== 'https://frugaldomain.site/#organization') {
+            return $match[0];
+        }
+        return $match[1].json_encode(array_replace($node, $contact), JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE).'</script>';
+    }, $html) ?? $html;
+
+// Previously deployed React bundles replace JSON-LD when Helmet updates the head.
+$syncContact = <<<'HTML'
+<script>
+document.addEventListener("fg-seo-ready", () => {
+  const contact = CONTACT_JSON;
+  for (const script of document.head.querySelectorAll('script[type="application/ld+json"]')) {
+    let node;
+    try { node = JSON.parse(script.textContent); } catch { continue; }
+    if (node?.["@type"] !== "Organization" || node["@id"] !== "https://frugaldomain.site/#organization") continue;
+    if (node.telephone === contact.telephone && node.address?.addressLocality === contact.address.addressLocality &&
+        node.address?.addressCountry === contact.address.addressCountry) continue;
+    script.textContent = JSON.stringify({ ...node, ...contact });
+  }
+});
+</script>
+HTML;
+$html = str_replace('</head>', str_replace('CONTACT_JSON', json_encode($contact, JSON_HEX_TAG), $syncContact).'</head>', $html);
+
 $toolScript = __DIR__.'/scripts/home-webmcp.js';
 $catalog = __DIR__.'/scripts/tool-catalog.json';
 if (is_readable($toolScript) && is_readable($catalog) && ($head = stripos($html, '</head>')) !== false) {
