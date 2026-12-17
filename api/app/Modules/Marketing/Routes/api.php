@@ -54,3 +54,16 @@ Route::prefix('admin')->group(function () {
         });
     });
 });
+
+
+use App\Modules\Marketing\LinkedInAccess;
+use App\Modules\Marketing\LinkedInController;
+
+Route::prefix('integrations/linkedin')->middleware('throttle:30,1,li-device')
+    ->withoutMiddleware(\App\Modules\User\Team\EnforceStorePermissions::class)
+    ->group(function () {
+        foreach (['status'=>'read','organization'=>'read','verify'=>'verify','disconnect'=>'disconnect','publish'=>'publish'] as $action=>$ability) {
+            Route::match([$ability === 'read' ? 'GET' : 'POST'], $action, [LinkedInController::class,'action'])
+                ->defaults('action',$action)->middleware(LinkedInAccess::class.':'.$ability);
+        }
+    });
