@@ -30,6 +30,7 @@ with sync_playwright() as p:
         assert page.goto(url, wait_until="networkidle").status == 200
         print(mode, lang, page.evaluate("typeof (document.modelContext ?? navigator.modelContext)?.registerTool"), errors, flush=True)
         assert not errors and page.locator("main").count()
+        assert page.locator("form[toolname=search_frugal_catalog][tooldescription]").count() == 1
         if mode == "mock":
             assert page.evaluate("window.tools.length") == 1
             def search(query):

@@ -1,37 +1,12 @@
 (() => {
-  const context = document.modelContext ?? navigator.modelContext;
-  if (typeof context?.registerTool !== "function") return;
+  if (typeof navigator.modelContext?.registerTool !== "function" &&
+      typeof document.modelContext?.registerTool !== "function") return;
 
   // Only public, localized destinations. Never read forms, cookies or account data.
-  const catalog = [
-    ["tools", "Developer tools", "أدوات المطورين"],
-    ["forms", "Online forms and surveys", "نماذج واستبيانات"],
-    ["IconsGalary", "Icon library", "مكتبة الأيقونات"],
-    ["FileConvert", "File converter", "تحويل الملفات"],
-    ["ImageConvert", "Image converter", "تحويل الصور"],
-    ["AudioConvert", "Audio converter", "تحويل الصوت"],
-    ["image-compressor", "Image compressor", "ضغط الصور"],
-    ["qr-code-generator", "QR code generator", "إنشاء رمز الاستجابة السريعة"],
-    ["json-toolkit", "JSON formatter and validator", "تنسيق وفحص JSON"],
-    ["text-diff", "Compare text", "مقارنة النصوص"],
-    ["arabic-text", "Arabic text tools", "أدوات النص العربي"],
-    ["svg-toolkit", "SVG tools", "أدوات SVG"],
-    ["token-calculator", "AI token calculator", "حساب التوكنات"],
-    ["cron-builder", "Cron expression builder", "إنشاء جدول المهام"],
-    ["favicon-generator", "Favicon generator", "إنشاء أيقونة الموقع"],
-    ["vector-editor", "Vector editor", "محرر الرسومات المتجهة"],
-    ["code-image", "Code to image", "تحويل الكود إلى صورة"],
-    ["jwt-decoder", "JWT decoder", "فك ترميز JWT"],
-    ["jsonl-validator", "JSONL validator", "فحص JSONL"],
-    ["mock-data", "Mock data generator", "توليد بيانات تجريبية"],
-    ["tool-schema", "Tool schema builder", "إنشاء مخطط الأدوات"],
-    ["prompt-library", "Prompt library", "مكتبة البرومبتات"],
-    ["og-image", "Open Graph image generator", "صور المشاركة"],
-    ["spin-wheel", "Spin wheel", "عجلة الحظ"]
-  ];
+  const catalog = JSON.parse(document.getElementById("frugal-tool-catalog").textContent);
 
   try {
-    context.registerTool({
+    const tool = {
       name: "find_frugal_tools",
       description: "Find public Frugal Domain utilities by English or Arabic keyword, or list them all. Returns links in the current site language without navigating.",
       inputSchema: {
@@ -52,7 +27,12 @@
         }));
         return { content: [{ type: "text", text: JSON.stringify(results) }] };
       }
-    });
+    };
+    if (typeof navigator.modelContext?.registerTool === "function") {
+      navigator.modelContext.registerTool(tool);
+    } else {
+      document.modelContext.registerTool(tool);
+    }
   } catch (error) {
     console.warn("WebMCP tool registration failed", error.name);
   }
