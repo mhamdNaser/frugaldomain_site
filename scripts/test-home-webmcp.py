@@ -10,7 +10,9 @@ def check_organization(html):
     nodes = [json.loads(raw) for raw in re.findall(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S)]
     org, = [node for node in nodes if node.get("@type") == "Organization"]
     assert org["telephone"] == "+963954522678"
-    assert org["address"] == {"@type": "PostalAddress", "addressLocality": "Damascus", "addressCountry": "SY"}
+    assert org["address"] == "Damascus, Syria"
+    assert org["location"]["@type"] == "Place"
+    assert org["location"]["address"] == {"@type": "PostalAddress", "addressLocality": "Damascus", "addressCountry": "SY"}
 
 
 origin = "http://127.0.0.1:8872"

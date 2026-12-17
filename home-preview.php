@@ -41,7 +41,12 @@ header('Content-Type: text/html; charset=UTF-8');
 // Apply the public contact details to the existing entity in older snapshots.
 $contact = [
     'telephone' => '+963954522678',
-    'address' => ['@type' => 'PostalAddress', 'addressLocality' => 'Damascus', 'addressCountry' => 'SY'],
+    // Provide a plain address for text-only readers and a structured location.
+    'address' => 'Damascus, Syria',
+    'location' => [
+        '@type' => 'Place',
+        'address' => ['@type' => 'PostalAddress', 'addressLocality' => 'Damascus', 'addressCountry' => 'SY'],
+    ],
 ];
 $html = preg_replace_callback('~(<script\b[^>]*type="application/ld\+json"[^>]*>)(.*?)</script>~is',
     static function (array $match) use ($contact): string {
@@ -61,8 +66,9 @@ document.addEventListener("fg-seo-ready", () => {
     let node;
     try { node = JSON.parse(script.textContent); } catch { continue; }
     if (node?.["@type"] !== "Organization" || node["@id"] !== "https://frugaldomain.site/#organization") continue;
-    if (node.telephone === contact.telephone && node.address?.addressLocality === contact.address.addressLocality &&
-        node.address?.addressCountry === contact.address.addressCountry) continue;
+    if (node.telephone === contact.telephone && node.address === contact.address &&
+        node.location?.address?.addressLocality === contact.location.address.addressLocality &&
+        node.location?.address?.addressCountry === contact.location.address.addressCountry) continue;
     script.textContent = JSON.stringify({ ...node, ...contact });
   }
 });
