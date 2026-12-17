@@ -76,9 +76,10 @@ document.addEventListener("fg-seo-ready", () => {
 HTML;
 $html = str_replace('</head>', str_replace('CONTACT_JSON', json_encode($contact, JSON_HEX_TAG), $syncContact).'</head>', $html);
 
+// Register before application and third-party scripts, after the charset declaration.
 $toolScript = __DIR__.'/scripts/home-webmcp.js';
 $catalog = __DIR__.'/scripts/tool-catalog.json';
-if (is_readable($toolScript) && is_readable($catalog) && ($head = stripos($html, '</head>')) !== false) {
+if (is_readable($toolScript) && is_readable($catalog) && ($head = stripos($html, '<script')) !== false) {
     $script = '<script id="frugal-tool-catalog" type="application/json">'
         .str_replace('<', '\u003c', file_get_contents($catalog)).'</script>'
         .'<script>'.file_get_contents($toolScript).'</script>';

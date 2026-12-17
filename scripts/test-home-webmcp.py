@@ -18,7 +18,7 @@ def check_organization(html):
 origin = "http://127.0.0.1:8872"
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.getenv("CHROME_PATH"), headless=True, args=["--enable-experimental-web-platform-features"])
-    for mode, lang in [("native", ""), ("unsupported", "")] + [
+    for mode, lang in [("native", ""), ("late", ""), ("unsupported", "")] + [
         ("mock", lang) for lang in ("", "ar", "tr", "hi", "zh")
     ]:
         page = browser.new_page()
@@ -27,7 +27,15 @@ with sync_playwright() as p:
         page.on("console", lambda m: errors.append(m.text) if "registration failed" in m.text else None)
         if mode != "native":
             value = "{registerTool(t){ window.tools.push(t) }}" if mode == "mock" else "undefined"
-            page.add_init_script("Object.defineProperty(document,'modelContext',{value:undefined});window.tools=[];Object.defineProperty(navigator,'modelContext',{value:"+value+"})")
+            page.add_init_script("Object.defineProperty(document,'modelContext',{value:undefined});window.tools=[];Object.defineProperty(navigator,'modelContext',{configurable:true,value:"+value+"})")
+        if mode == "late":
+            page.add_init_script("""
+                document.addEventListener('DOMContentLoaded', () => {
+                    Object.defineProperty(navigator, 'modelContext', {
+                        value: {registerTool(tool) { window.tools.push(tool) }}
+                    });
+                }, {once:true});
+            """)
         # Mirror Apache's home rewrite while keeping the browser on the canonical path.
         url = origin + "/" + lang
         def serve(route):
@@ -49,7 +57,7 @@ with sync_playwright() as p:
         print(mode, lang, page.evaluate("typeof (document.modelContext ?? navigator.modelContext)?.registerTool"), errors, flush=True)
         assert not errors and page.locator("main").count()
         assert page.locator("form[toolname=search_frugal_catalog][tooldescription]").count() == 1
-        if mode == "mock":
+        if mode in ("mock", "late"):
             assert page.evaluate("window.tools.length") == 1
             def search(query):
                 return page.evaluate("async query => JSON.parse((await window.tools[0].execute({query})).content[0].text)", query)
