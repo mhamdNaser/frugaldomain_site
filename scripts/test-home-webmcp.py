@@ -1,0 +1,43 @@
+"""Run with a local PHP server on port 8872."""
+import os
+from pathlib import Path
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+
+origin = "http://127.0.0.1:8872"
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.getenv("CHROME_PATH"), headless=True, args=["--enable-experimental-web-platform-features"])
+    for mode, lang in [("native", ""), ("unsupported", "")] + [
+        ("mock", lang) for lang in ("", "ar", "tr", "hi", "zh")
+    ]:
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if "registration failed" in m.text else None)
+        if mode != "native":
+            value = "{registerTool(t){ window.tools.push(t) }}" if mode == "mock" else "undefined"
+            page.add_init_script("Object.defineProperty(document,'modelContext',{value:undefined});window.tools=[];Object.defineProperty(navigator,'modelContext',{value:"+value+"})")
+        # Mirror Apache's home rewrite while keeping the browser on the canonical path.
+        url = origin + "/" + lang
+        def serve(route):
+            if route.request.url == url:
+                route.fulfill(response=page.request.get(origin + "/home-preview.php?lang=" + lang))
+            elif route.request.url.startswith(origin + "/"):
+                route.continue_()
+            else:
+                route.abort()
+        page.route("**/*", serve)
+        assert page.goto(url, wait_until="networkidle").status == 200
+        print(mode, lang, page.evaluate("typeof (document.modelContext ?? navigator.modelContext)?.registerTool"), errors, flush=True)
+        assert not errors and page.locator("main").count()
+        if mode == "mock":
+            assert page.evaluate("window.tools.length") == 1
+            def search(query):
+                return page.evaluate("async query => JSON.parse((await window.tools[0].execute({query})).content[0].text)", query)
+            rows = search("")
+            assert len(rows) == 24 and search("JSON") and search("ضغط") and not search("no_such_tool")
+            for row in rows:
+                assert row["url"].startswith(url.rstrip("/") + "/")
+                assert (Path(urlparse(row["url"]).path.lstrip("/")) / "index.html").exists()
+        page.close()
+    browser.close()

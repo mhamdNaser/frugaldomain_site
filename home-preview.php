@@ -22,5 +22,10 @@ $html = file_get_contents($path);
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-cache, must-revalidate');
 
+// Register before the SPA starts, including when the appearance API is offline.
+$toolScript = __DIR__ . '/scripts/home-webmcp.js';
+if (is_readable($toolScript) && ($head = stripos($html, '</head>')) !== false) {
+    $html = substr_replace($html, '<script>' . file_get_contents($toolScript) . '</script>', $head, 0);
+}
 $sections = fg_fetch_appearance()['home_sections'] ?? [];
 echo $sections ? fg_home_page($html, $sections, $lang) : $html;
